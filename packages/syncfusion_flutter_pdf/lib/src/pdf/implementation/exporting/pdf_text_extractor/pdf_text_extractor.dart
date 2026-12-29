@@ -37,6 +37,7 @@ import 'xobject_element.dart';
 part 'pdf_page_text_search.dart';
 part 'pdf_page_text_matcher.dart';
 part 'pdf_page_search_index.dart';
+part 'pdf_text_line_geometry.dart';
 
 /// Represents a text extractor from an existing PDF document
 class PdfTextExtractor {
@@ -436,11 +437,8 @@ class PdfTextExtractor {
       renderer.isExtractLineCollection = false;
     }
     int i = 0;
-    double? width = 0;
-    double? height = 0;
-    double? dx = 0;
-    double? dy = 0;
     int offsetY = 0;
+    bool breakAfterSpace = false;
     double yPos = 0;
     String pagestring = '';
     int lineStartIndex = 0;
@@ -464,10 +462,13 @@ class PdfTextExtractor {
           if (k == 0) {
             offsetY = yPos.toInt();
           }
-          if ((i != 0 &&
-                  yPos.toInt() != offsetY &&
-                  renderer.extractTextElement[k].renderedText != '') ||
-              (i == renderer.imageRenderGlyphList.length - 1)) {
+          final TextElement textElement = renderer.extractTextElement[k];
+          final bool changedRow = i != 0 && yPos.toInt() != offsetY;
+          final space = changedRow ? _inlineSpace(renderer, k, i) : null;
+          if (breakAfterSpace ||
+              (changedRow &&
+                  space == null &&
+                  textElement.renderedText.isNotEmpty)) {
             offsetY = yPos.toInt();
             if (textLine.wordCollection.isNotEmpty) {
               result.add(
@@ -483,14 +484,13 @@ class PdfTextExtractor {
             lineStartIndex = i;
             textLine = TextLineHelper.initialize();
           }
-          final TextElement textElement = renderer.extractTextElement[k];
+          breakAfterSpace = space?.endsLine ?? false;
           final List<String> words = _splitRenderedText(
             textElement.renderedText,
             renderer.imageRenderGlyphList,
             i,
           );
           textElement.text = ' ';
-          TextWord? textwords;
           List<TextGlyph> glyphs = <TextGlyph>[];
           for (int x = 0; x < words.length; x++) {
             if (pagestring.contains(words[x]) && words[x].isNotEmpty) {
@@ -521,9 +521,13 @@ class PdfTextExtractor {
                 glyphs.add(textGlyph);
                 lastIndex = m;
               }
-              Rect? wordBound;
-              dx = renderer.imageRenderGlyphList[i].boundingRect.left;
-              dy = renderer.imageRenderGlyphList[i].boundingRect.top;
+              final Rect wordBound;
+              final double width;
+              final double height;
+              final double dx =
+                  renderer.imageRenderGlyphList[i].boundingRect.left;
+              final double dy =
+                  renderer.imageRenderGlyphList[i].boundingRect.top;
               if (hasRotation && rotation == 270) {
                 width = renderer.imageRenderGlyphList[i].boundingRect.width;
                 height =
@@ -585,7 +589,7 @@ class PdfTextExtractor {
                     _bidi.getLogicalToVisualString(word, true)['rtlText']
                         as String;
               }
-              textwords = TextWordHelper.initialize(
+              final TextWord textWord = TextWordHelper.initialize(
                 word,
                 textElement.fontName,
                 textElement.fontStyle,
@@ -593,123 +597,44 @@ class PdfTextExtractor {
                 _calculateBounds(wordBound),
                 textElement.fontSize,
               );
-              textLine.wordCollection.add(textwords);
+              textLine.wordCollection.add(textWord);
             }
             textElement.text = words[x];
-            if (textElement.text != '') {
-              if (x < words.length - 1 &&
-                  i <= renderer.imageRenderGlyphList.length - 1 &&
-                  renderer.imageRenderGlyphList[i].toUnicode == ' ') {
-                if (i != 0) {
-                  final Map<String, dynamic> tempResult = _addSpace(
-                    textwords,
-                    renderer,
+            if (x < words.length - 1 &&
+                i < renderer.imageRenderGlyphList.length &&
+                renderer.imageRenderGlyphList[i].toUnicode == ' ') {
+              if (i != 0) {
+                final Glyph separator = renderer.imageRenderGlyphList[i];
+                textLine.wordCollection.add(
+                  _spaceWord(
                     textElement,
-                    i,
-                    dx,
-                    dy,
-                    width,
-                    height,
-                  );
-                  dx = tempResult['dx'] as double?;
-                  dy = tempResult['dy'] as double?;
-                  width = tempResult['width'] as double?;
-                  height = tempResult['height'] as double?;
-                  final Rect wordBound = Rect.fromLTWH(
-                    dx!,
-                    dy!,
-                    width!,
-                    height!,
-                  );
-                  tempResult['word'].bounds = _calculateBounds(wordBound);
-                  textLine.wordCollection.add(tempResult['word']);
-                }
-                i = i + 1;
+                    separator,
+                    _calculateBounds(space?.bounds ?? separator.boundingRect),
+                  ),
+                );
               }
-              if (x < words.length - 1 &&
-                  i <= renderer.imageRenderGlyphList.length - 1 &&
+              i++;
+              if (textElement.text.isNotEmpty &&
+                  i < renderer.imageRenderGlyphList.length &&
                   renderer.imageRenderGlyphList[i].toUnicode == ' ' &&
                   ((renderer.imageRenderGlyphList[i].isRotated &&
                           (rotation == 270 || rotation == 90)) ||
                       renderer.imageRenderGlyphList[i].boundingRect.top
                               .toInt() ==
                           offsetY)) {
-                i = i + 1;
+                i++;
               }
-            } else {
-              if (i <= renderer.imageRenderGlyphList.length - 1) {
-                if (x != words.length - 1 &&
-                    renderer.imageRenderGlyphList[i].toUnicode == ' ') {
-                  if (i != 0) {
-                    final Map<String, dynamic> tempResult = _addSpace(
-                      textwords,
-                      renderer,
-                      textElement,
-                      i,
-                      dx,
-                      dy,
-                      width,
-                      height,
-                    );
-                    dx = tempResult['dx'] as double?;
-                    dy = tempResult['dy'] as double?;
-                    width = tempResult['width'] as double?;
-                    height = tempResult['height'] as double?;
-                    final Rect wordBound = Rect.fromLTWH(
-                      dx!,
-                      dy!,
-                      width!,
-                      height!,
-                    );
-                    tempResult['word'].bounds = _calculateBounds(wordBound);
-                    textLine.wordCollection.add(tempResult['word']);
-                  }
-                  i = i + 1;
-                }
-              }
-            }
-          }
-          if (i != 0 &&
-                  yPos.toInt() != offsetY &&
-                  renderer.extractTextElement[k].renderedText != '' &&
-                  renderer.extractTextElement[k].renderedText != ' ' ||
-              (i == renderer.imageRenderGlyphList.length - 1)) {
-            if (renderer.extractTextElement.isNotEmpty && k == 0) {
-              offsetY = yPos.toInt();
-              if (textLine.wordCollection.isNotEmpty) {
-                result.add(
-                  _prepareTextLine(
-                    textLine,
-                    renderer,
-                    lineStartIndex,
-                    i,
-                    rotation,
-                  ),
-                );
-              }
-              lineStartIndex = i;
-              textLine = TextLineHelper.initialize();
             }
           }
         }
       }
-      final TextElement element =
-          renderer.extractTextElement[renderer.extractTextElement.length - 1];
-      if (textLine.wordCollection.isNotEmpty &&
-          !result.contains(textLine) &&
-          element.renderedText != '' &&
-          element.renderedText != ' ') {
-        result.add(
-          _prepareTextLine(textLine, renderer, lineStartIndex, i, rotation),
-        );
-        textLine = TextLineHelper.initialize();
-      }
     }
-    if (textLine.wordCollection.isNotEmpty && !result.contains(textLine)) {
+    // A final one-character run can still belong to the current line. Flush
+    // after consuming its glyph, not when the cursor reaches the last index.
+    if (textLine.wordCollection.isNotEmpty) {
       result.add(
         _prepareTextLine(textLine, renderer, lineStartIndex, i, rotation),
       );
-      textLine = TextLineHelper.initialize();
     }
     PdfPageHelper.getHelper(pdfPage).contents.changed = isContentChanged;
     PdfPageHelper.getHelper(pdfPage).dictionary!.changed = isChanged;
@@ -1047,59 +972,6 @@ class PdfTextExtractor {
       }
     }
     return isContentChanged;
-  }
-
-  Map<String, dynamic> _addSpace(
-    TextWord? textwords,
-    ImageRenderer renderer,
-    TextElement textElement,
-    int i,
-    double? dx,
-    double? dy,
-    double? width,
-    double? height,
-  ) {
-    final Rect tempBounds = renderer.imageRenderGlyphList[i].boundingRect;
-    final Rect glyphBounds = Rect.fromLTWH(
-      tempBounds.left,
-      tempBounds.top,
-      tempBounds.width,
-      tempBounds.height,
-    );
-    final TextGlyph textGlyph = TextGlyphHelper.initialize(
-      renderer.imageRenderGlyphList[i].toUnicode,
-      textElement.fontName,
-      textElement.fontStyle,
-      _calculateBounds(glyphBounds),
-      textElement.fontSize,
-      renderer.imageRenderGlyphList[i].isRotated,
-    );
-    dx = renderer.imageRenderGlyphList[i].boundingRect.left;
-    dy = renderer.imageRenderGlyphList[i].boundingRect.top;
-    height = renderer.imageRenderGlyphList[i].boundingRect.height;
-    if (dx > renderer.imageRenderGlyphList[i].boundingRect.left) {
-      width =
-          (dx - renderer.imageRenderGlyphList[i].boundingRect.left) +
-          renderer.imageRenderGlyphList[i].boundingRect.width;
-    } else {
-      width =
-          (renderer.imageRenderGlyphList[i].boundingRect.left - dx) +
-          renderer.imageRenderGlyphList[i].boundingRect.width;
-    }
-    return <String, dynamic>{
-      'word': TextWordHelper.initialize(
-        ' ',
-        textElement.fontName,
-        textElement.fontStyle,
-        <TextGlyph>[textGlyph],
-        Rect.fromLTWH(dx, dy, width, height),
-        textElement.fontSize,
-      ),
-      'dx': dx,
-      'dy': dy,
-      'width': width,
-      'height': height,
-    };
   }
 
   Rect _calculateBounds(Rect bounds) {

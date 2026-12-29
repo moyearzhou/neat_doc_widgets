@@ -75,6 +75,70 @@ void main() {
   );
 
   test(
+    'separate larger spaces stay on the text baseline in both extraction paths',
+    () {
+      // As in TAPD 1000168, each word and space is a separate drawing command.
+      // Changing only the space font size moves its box top, not its baseline.
+      final bytes = _encodedFixture(
+        extraContent:
+            'BT /F1 8 Tf 1 0 0 1 30 240 Tm [<004F006E0065>] TJ '
+            '/F1 10 Tf 1 0 0 1 42 240 Tm [<0020>] TJ '
+            '/F1 8 Tf 1 0 0 1 47 240 Tm [<00740077006F>] TJ '
+            '/F1 10 Tf 1 0 0 1 59 240 Tm [<0020>] TJ '
+            '/F1 8 Tf 1 0 0 1 64 240 Tm [<00740068007200650065>] TJ '
+            '1 0 0 1 30 228 Tm <004E006500780074> Tj ET',
+      );
+      final document = PdfDocument(inputBytes: bytes);
+      addTearDown(document.dispose);
+      final extractor = PdfTextExtractor(document);
+      final lines = extractor.extractTextLines(startPageIndex: 0);
+      expect(lines.skip(2).map((line) => line.text), ['One two three', 'Next']);
+      final words = lines[lines.length - 2].wordCollection;
+      expect(words.map((w) => w.text), ['One', ' ', 'two', ' ', 'three']);
+      expect(
+        words.expand((w) => w.glyphs).map((g) => g.text).join(),
+        'One two three',
+      );
+      _compare(bytes, ['two'], 0, expectHits: true);
+    },
+  );
+
+  test('a justified separator covers the gap through a final single glyph', () {
+    final bytes = _encodedFixture(
+      extraContent:
+          'BT /F1 8 Tf 1 0 0 1 30 240 Tm <00410042> Tj '
+          '/F1 10 Tf 1 0 0 1 38 240 Tm <0020> Tj '
+          '/F1 8 Tf 1 0 0 1 45 240 Tm <0043> Tj ET',
+    );
+    final document = PdfDocument(inputBytes: bytes);
+    addTearDown(document.dispose);
+    final line = PdfTextExtractor(document).extractTextLines().last;
+    expect(line.text, 'AB C');
+    final words = line.wordCollection;
+    expect(words[1].bounds, words[1].glyphs.single.bounds);
+    expect(words[1].bounds.left, closeTo(words.first.bounds.right, .001));
+    expect(words[1].bounds.right, closeTo(words.last.bounds.left, .001));
+  });
+
+  test('a smaller space cannot bridge columns, line breaks or raised text', () {
+    final bytes = _encodedFixture(
+      extraContent:
+          'BT /F1 12 Tf 1 0 0 1 30 240 Tm <00410042> Tj '
+          '/F1 8 Tf 1 0 0 1 42 240 Tm <0020> Tj '
+          '/F1 12 Tf 1 0 0 1 46 240 Tm <00430044> Tj '
+          '/F1 8 Tf 1 0 0 1 58 240 Tm <0020> Tj '
+          '/F1 12 Tf 1 0 0 1 260 240 Tm <00450046> Tj '
+          '/F1 8 Tf 1 0 0 1 272 244 Tm <0032> Tj '
+          '/F1 12 Tf 1 0 0 1 260 224 Tm <00470048> Tj ET',
+    );
+    final document = PdfDocument(inputBytes: bytes);
+    addTearDown(document.dispose);
+    final lines = PdfTextExtractor(document).extractTextLines().skip(2);
+    expect(lines.map((l) => l.text.trim()), ['AB CD', 'EF', '2', 'GH']);
+    expect(lines.first.bounds.right, lessThan(100));
+  });
+
+  test(
     'detached index survives source disposal and preserves query options',
     () {
       final document = PdfDocument(inputBytes: _encodedFixture());
