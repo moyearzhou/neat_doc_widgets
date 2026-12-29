@@ -1,3 +1,7 @@
+## 33.2.13-zotpaper.2 — 2026-12-29
+
+- Keep separately drawn spaces with their words when font sizes differ on the same baseline. Preserve actual line breaks and avoid duplicate separators in justified text (TAPD 1000168).
+
 ## 33.2.13-zotpaper.1 — 2026-11-16
 
 - Publish the existing ZotPaper standard source to the private pub registry without runtime changes.
