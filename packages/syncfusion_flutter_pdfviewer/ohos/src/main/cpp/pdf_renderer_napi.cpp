@@ -6,15 +6,18 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include <hilog/log.h>
+#include <native_drawing/drawing_text_typography.h>
 
 #include "fpdf_edit.h"
 #include "fpdfview.h"
 #include "pdf_raster_pixels.h"
+#include "pdf_system_fonts.h"
 
 namespace {
 
@@ -29,7 +32,7 @@ std::unordered_map<int32_t, FPDF_DOCUMENT> gDocuments;
 std::unordered_map<uint64_t, int32_t> gLatestTileRequests;
 std::unordered_map<uint64_t, int32_t> gLatestPageRequests;
 int32_t gNextDocumentId = 1;
-bool gPdfiumInitialized = false;
+std::optional<PdfiumLibrary> gPdfium;
 
 // Pixel handles avoid sending multi-megabyte external typed data into Dart's
 // GC accounting. Dart borrows the pointer until ImmutableBuffer has copied it.
@@ -562,13 +565,29 @@ napi_value ReleasePixelBuffer(napi_env env, napi_callback_info info) {
   return result;
 }
 
+std::vector<std::string> SystemFontDirectories() {
+  // Keep the standard system path even if the device omits its font config.
+  std::vector<std::string> directories{"/system/fonts"};
+  OH_Drawing_FontConfigInfoErrorCode error{};
+  auto* config = OH_Drawing_GetSystemFontConfigInfo(&error);
+  if (!config) return directories;
+  for (size_t i = 0; config->fontDirSet && i < config->fontDirSize; ++i) {
+    const char* path = config->fontDirSet[i];
+    if (!path || path[0] != '/') continue;
+    std::string dir(path);
+    while (!dir.empty() && dir.back() == '/') dir.pop_back();
+    if (!dir.empty() && std::find(directories.begin(), directories.end(), dir) == directories.end()) {
+      directories.push_back(dir);
+    }
+  }
+  OH_Drawing_DestroySystemFontConfigInfo(config);
+  return directories;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   {
     std::lock_guard<std::mutex> lock(gPdfiumMutex);
-    if (!gPdfiumInitialized) {
-      FPDF_InitLibrary();
-      gPdfiumInitialized = true;
-    }
+    if (!gPdfium) gPdfium.emplace(SystemFontDirectories());
   }
 
   napi_property_descriptor descriptors[] = {
@@ -595,10 +614,7 @@ void CleanupPdfium() {
     gPixelBuffers.clear();
     gPixelBytes = 0;
   }
-  if (gPdfiumInitialized) {
-    FPDF_DestroyLibrary();
-    gPdfiumInitialized = false;
-  }
+  gPdfium.reset();
 }
 
 }  // namespace

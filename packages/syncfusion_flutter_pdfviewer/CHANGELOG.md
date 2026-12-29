@@ -1,3 +1,7 @@
+## 33.1.47-zotpaper-ohos.2 — 2026-12-29
+
+- Use HarmonyOS system fonts for PDFium page and tile rendering. Fall back to a Simplified Chinese face for missing GBK fonts (#1000225, #1000185).
+
 ## 33.1.47-zotpaper-ohos.1 — 2026-11-16
 
 - Publish the existing ZotPaper ohos source to the private pub registry without runtime changes.
